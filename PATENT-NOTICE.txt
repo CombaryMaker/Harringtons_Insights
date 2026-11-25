@@ -1,0 +1,37 @@
+PATENT PENDING - NOTICE
+Michael Hugh Harrington, 24 November 2026
+
+Harrington's Sets and the methods derived from it are the subject of United States provisional patent
+applications filed by Michael Hugh Harrington:
+
+  64/205,973   filed 24 November 2026   "A Multi-Channel System and Derivatives"
+  64/192,843   filed 5 November 2026
+  64/202,352   filed 19 November 2026
+
+TOOLS IN THIS REPOSITORY WHOSE METHODS ARE PATENT PENDING
+
+  HCM (its Sets mode, hcm/), hs_zstd (hs_zstd/, src/hs-zstd/), hs_wrap (src/hs-wrap/), hs-lines
+  (src/hs-lines-2026-10-30/), hs_scan (src/hs-scan/), hs_gs (src/hs-gs/), hs_ocr (src/hs-ocr/), HsTika
+  (src/hs-tika/), paq8px-sets (src/paq8px-sets/), hs_shark (hs_shark/), hs-zeek (src/hs-zeek/), hs_sieve
+  (hs_sieve/), record-delta (src/record-delta/), and the security-tools Sets wrappers for Zeek, Snort,
+  ClamAV and binwalk (src/security-tools-2026-11-01/). The forum write-ups that describe these methods
+  (docs/forum/) carry the same notice. HX (HX/) was already published as Patent Pending, all rights
+  reserved, and is unchanged.
+
+WHAT THIS MEANS
+
+  1. Copies of the tools above that were already published here under the MIT License remain under that
+     license as published.
+  2. The open-source availability of these tools ends on 24 November 2027, one year after the filing of
+     64/205,973. From that date, new versions are not released under the MIT License.
+  3. From that date, use of the patent-pending methods requires a license from Michael Hugh Harrington
+     wherever patent rights have been granted, whatever the source of the copy used.
+
+TOOLS IN THIS REPOSITORY THAT ARE NOT AFFECTED BY THIS NOTICE
+
+  MHARR3D (h3d/, MIT), MHARR Mode Context (mode-context/, CC0), STL-Harrington and Harrington-3MF
+  (3D-Printing/, MIT), H-Deflate (H-Deflate/, MIT), the -hi tools (bzip2-hi, xz-hi, lzav-hi, lzip-hi),
+  the Harrington Exchange (src/harrington-exchange/), and exp-paq8px (GPL-3.0) keep their licenses as
+  published.
+
+Licensing enquiries: Michael@MichaelHarrington.com

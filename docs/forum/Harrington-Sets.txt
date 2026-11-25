@@ -1,3 +1,8 @@
+PATENT PENDING (U.S. Provisional Applications 64/205,973, 64/192,843 and 64/202,352). Copies already published
+here under the MIT License remain under it as published; open-source availability of this tool ends on 24
+November 2027, after which use of the patent-pending methods requires a license from Michael Hugh Harrington
+wherever patent rights have been granted. Full notice: PATENT-NOTICE.txt at the top of this repository.
+
 HARRINGTON SETS
 
 Harrington Sets lets many unmodified single-core compressors and other single-core programs use every core; it does not help every tool (PrusaSlicer and Cura gained nothing). A file is read in 64 KB windows, random-looking windows can be stored raw (off by default in hs_zstd 1.3, see note below), the rest are grouped by byte statistics into at most three sets (the byte-frequency "fingerprint" clustering of McDaniel and Heydari 2003 and Li, Wang, Stolfo and Herzog 2005, applied here to windows inside one file), each set is cut into blocks that run on separate cores, and a small run-length map restores the original order.

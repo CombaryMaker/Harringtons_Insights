@@ -1,3 +1,8 @@
+PATENT PENDING (U.S. Provisional Applications 64/205,973, 64/192,843 and 64/202,352). Copies already published
+here under the MIT License remain under it as published; open-source availability of this tool ends on 24
+November 2027, after which use of the patent-pending methods requires a license from Michael Hugh Harrington
+wherever patent rights have been granted. Full notice: PATENT-NOTICE.txt at the top of this repository.
+
 hs_zstd - Harrington Sets + zstd
 hs_zstd.cpp (1.3; --raw off and --smooth safe defaults after Andrew Goodwin's review, test pack in ablation-1.3/) compresses a file as Harrington Sets blocks of standard zstd frames and decodes every block on its own core straight into a memory-mapped output. hszcorp.cpp and pzrace.cpp are the test harnesses; results-*.txt are the raw desktop results. Build: zstd lib objects + g++ -O2 -std=c++17 -pthread hs_zstd.cpp libzstd.a -o hs_zstd. Full write-up: docs/forum/hs_zstd.txt.
 Examples: hs_zstd c big.tar big.hsz --jobs 12 --block-mb 16 (1.3 defaults) | --sets 0 (plain-blocks control) |

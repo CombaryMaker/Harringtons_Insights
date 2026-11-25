@@ -1,3 +1,8 @@
+PATENT PENDING (U.S. Provisional Applications 64/205,973, 64/192,843 and 64/202,352). Copies already published
+here under the MIT License remain under it as published; open-source availability of this tool ends on 24
+November 2027, after which use of the patent-pending methods requires a license from Michael Hugh Harrington
+wherever patent rights have been granted. Full notice: PATENT-NOTICE.txt at the top of this repository.
+
 hs-zeek - Harrington's Sets for Zeek: one saved capture, many cores, output identical to plain Zeek
 Michael Hugh Harrington, 2026. MIT License.
 

@@ -1,3 +1,8 @@
+PATENT PENDING (U.S. Provisional Applications 64/205,973, 64/192,843 and 64/202,352). Copies already published
+here under the MIT License remain under it as published; open-source availability of this tool ends on 24
+November 2027, after which use of the patent-pending methods requires a license from Michael Hugh Harrington
+wherever patent rights have been granted. Full notice: PATENT-NOTICE.txt at the top of this repository.
+
 paq8px on all cores with Harrington Sets
 px_test.cpp runs the approved 8-test x 10-file matrix (80 cycles) of paq8px v217 through the Harrington Sets wrapper and logs size, time and exactness; run_px_test.bat runs all eight and fails if any cycle fails; results.txt is the raw desktop output; hs_wrap_cpp_port_of_1.2.cpp is the wrapper build that ran it (current wrapper: src/hs-wrap/hs_wrap14.cpp). Full write-up: docs/forum/paq8px-Sets.txt.
 

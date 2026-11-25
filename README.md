@@ -1,5 +1,7 @@
 # Harrington Insights
 
+> **PATENT PENDING.** Harrington's Sets and its derivatives are the subject of U.S. Provisional Applications 64/205,973 (24 Nov 2026), 64/192,843 and 64/202,352. Copies of the affected tools already published here under the MIT License remain under it as published; their open-source availability ends on **24 November 2027**, after which use of the patent-pending methods requires a license from Michael Hugh Harrington wherever patent rights have been granted. Which tools are affected, and which are not: [`PATENT-NOTICE.txt`](PATENT-NOTICE.txt).
+
 Compression improvements by **Michael Harrington**, built under two rules:
 
 >1)  **The no-pain rule:** no loss of compression or decode time is allowed, only gains to either or both.
