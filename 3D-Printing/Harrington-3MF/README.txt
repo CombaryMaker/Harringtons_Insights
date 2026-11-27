@@ -19,6 +19,9 @@ GOOD TO KNOW
 Large files take a while, because the program uses the strongest standard packing (zopfli). Triangles that repeat a corner
 (flat, zero-area triangles) are left out, because the 3MF standard does not allow them; they do not print.
 Windows may warn about an unknown publisher the first time, because the program is not code-signed.
+If you add the wrong kind of file (an existing 3MF, G-code or a resin print file, a CAD file such as STEP, a zip, a picture,
+or a file whose name says STL but is really something else, such as a web page saved by a download link), the program tells
+you what the file is and what to use instead (added 27 Nov 2026).
 
 FILES IN THIS FOLDER
 Harrington-3MF.exe     the program

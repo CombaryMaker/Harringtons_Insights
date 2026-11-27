@@ -27,6 +27,8 @@ HOW TO USE IT (Windows 10 or 11, nothing to install)
 GOOD TO KNOW
 A .stlh file needs STL-Harrington to open it; slicers do not read .stlh directly. For files a slicer should open as they are,
 use Harrington-3MF in the next folder instead. Windows may warn about an unknown publisher (the program is not code-signed).
+If you add the wrong kind of file (a 3MF, G-code or a resin print file, a CAD file such as STEP, a zip, a picture, or a file
+whose name says STL but is really something else), the program tells you what the file is and what to use instead (27 Nov 2026).
 
 FILES IN THIS FOLDER
 STL-Harrington.exe      the program

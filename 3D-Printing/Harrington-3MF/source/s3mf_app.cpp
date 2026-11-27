@@ -18,6 +18,7 @@
 #include <atomic>
 #include <cmath>
 #include "s3mf_core.h"
+#include "file_help.h"
 using namespace std;
 typedef wstring W;
 
@@ -101,26 +102,46 @@ static void list_refresh() {
         ListView_SetItemText(g_list, i, 3, (LPWSTR)c.c_str()); ListView_SetItemText(g_list, i, 4, (LPWSTR)it.status.c_str());
     }
 }
+static vector<W> g_rejected;   // files the person added that this program cannot use, with what to do instead
+static W name_of(const W& p) { size_t k = p.find_last_of(L"\\/"); return k == W::npos ? p : p.substr(k + 1); }
 static void add_path(const W& p) {
     DWORD a = GetFileAttributesW(p.c_str()); if (a == INVALID_FILE_ATTRIBUTES) return;
     if (a & FILE_ATTRIBUTE_DIRECTORY) {   // a folder: take the STL / OBJ files inside it
-        WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((p + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return;
-        do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && is_mesh_file(fd.cFileName)) add_path(p + L"\\" + fd.cFileName); } while (FindNextFileW(h, &fd)); FindClose(h); return;
+        size_t before = g_items.size(); W other;
+        WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((p + L"\\*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) { do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { if (is_mesh_file(fd.cFileName)) add_path(p + L"\\" + fd.cFileName); else if (other.empty()) other = fd.cFileName; } } while (FindNextFileW(h, &fd)); FindClose(h); }
+        if (g_items.size() == before) {
+            W t = name_of(p) + L"  (folder)\r\n    No STL or OBJ files were found directly inside this folder. Files in sub-folders are not picked up; add the sub-folder itself.";
+            if (!other.empty()) { fhelp::Help oh = fhelp::by_name(other, fhelp::TOOL_3MF); t += L"\r\n    For example, " + other + L" is " + oh.what + L". " + oh.todo; }
+            g_rejected.push_back(t);
+        }
+        return;
     }
-    if (!is_mesh_file(p)) return; for (auto& it : g_items) if (lower(it.path) == lower(p)) return;
+    if (!is_mesh_file(p)) { g_rejected.push_back(fhelp::explain(name_of(p), fhelp::by_name(p, fhelp::TOOL_3MF))); return; }
+    for (auto& it : g_items) if (lower(it.path) == lower(p)) return;
     WIN32_FILE_ATTRIBUTE_DATA d; GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d);
     Item it; it.path = p; it.size = ((long long)d.nFileSizeHigh << 32) | d.nFileSizeLow; g_items.push_back(it);
 }
 static void set_status(const W& s) { SetWindowTextW(g_status, s.c_str()); }
+static void show_help_box(const W& title, const W& intro, vector<W>& notes) {   // explains wrong files, then forgets them
+    if (notes.empty()) return;
+    W t = intro + L"\r\n\r\n"; size_t shown = min<size_t>(notes.size(), 8);
+    for (size_t i = 0; i < shown; i++) t += notes[i] + L"\r\n\r\n";
+    if (notes.size() > shown) t += L"...and " + fmtn((long long)(notes.size() - shown)) + L" more.\r\n\r\n";
+    t += fhelp::needs(fhelp::TOOL_3MF); notes.clear();
+    MessageBoxW(g_wnd, t.c_str(), title.c_str(), MB_OK | MB_ICONINFORMATION);
+}
+static void show_rejected() { show_help_box(L"Some files were not added", L"These can't be made into 3MF files by this program:", g_rejected); }
 static void update_buttons() {
     bool b = g_busy; EnableWindow(g_go, !b && !g_items.empty()); EnableWindow(g_cancel, b); EnableWindow(g_add, !b); EnableWindow(g_remove, !b); EnableWindow(g_clear, !b); EnableWindow(g_dest, !b); EnableWindow(g_refresh, !b);
 }
 
 // ------------------------------------------------------------------ the work (runs on its own thread)
 struct Msg { int index; W status; long long outSize; W out; double frac; };
+struct Done { W status; vector<W> notes; };
 static void post(const Msg& m) { PostMessageW(g_wnd, WM_JOBMSG, 0, (LPARAM) new Msg(m)); }
 static void worker(vector<Item> items, W dest) {
-    int done = 0, failed = 0; long long inSum = 0, outSum = 0;
+    int done = 0, failed = 0; long long inSum = 0, outSum = 0; vector<W> notes;
     for (int i = 0; i < (int)items.size() && !g_stop; i++) {
         auto& it = items[i]; post({i, L"Working...", 0, W(), (double)i / items.size()});
         HANDLE h = CreateFileW(it.path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
@@ -129,6 +150,8 @@ static void worker(vector<Item> items, W dest) {
         while (off < buf.size()) { DWORD want = (DWORD)min<size_t>(buf.size() - off, 1 << 30); if (!ReadFile(h, buf.data() + off, want, &got, NULL) || !got) { ok = false; break; } off += got; }
         CloseHandle(h); if (!ok) { post({i, L"Could not read the file", 0, W(), -1}); failed++; continue; }
         vector<uint8_t> out; W lp = lower(it.path); bool obj = lp.size() > 4 && lp.substr(lp.size() - 4) == L".obj";
+        fhelp::Help fh = fhelp::by_content(buf, obj ? 'o' : 's', fhelp::TOOL_3MF);   // is it really what its name says?
+        if (!fh.empty()) { post({i, fhelp::short_line(fh), 0, W(), -1}); notes.push_back(fhelp::explain(name_of(it.path), fh)); failed++; continue; }
         auto r = s3mf::encode(buf, obj, out, [&](const char* stage, double f) {
             W s; for (const char* c = stage; *c; c++) s += (wchar_t)*c; post({i, s + L"...", 0, W(), ((double)i + f) / items.size()}); });
         if (!r.ok) { W e; for (char c : r.error) e += (wchar_t)c; post({i, L"Not converted: " + e, 0, W(), -1}); failed++; continue; }
@@ -144,7 +167,7 @@ static void worker(vector<Item> items, W dest) {
     s += fmtn(done) + L" file" + (done == 1 ? L"" : L"s") + L" converted";
     if (done && inSum) { wchar_t b[96]; swprintf(b, 96, L", %s in, %s out (%.0f%% smaller than the originals)", human(inSum).c_str(), human(outSum).c_str(), 100.0 * (1.0 - (double)outSum / inSum)); s += b; }
     if (failed) s += L", " + fmtn(failed) + L" not converted"; s += L".";
-    PostMessageW(g_wnd, WM_JOBDONE, 0, (LPARAM) new W(s));
+    PostMessageW(g_wnd, WM_JOBDONE, 0, (LPARAM) new Done{s, notes});
 }
 static void start() {
     if (g_items.empty() || g_busy) return;
@@ -171,7 +194,7 @@ static void add_files_dialog() {
     if (!GetOpenFileNameW(&of)) return;
     W first = buf.data(); const wchar_t* p = buf.data() + first.size() + 1;
     if (!*p) add_path(first); else { W dir = first; if (dir.back() != L'\\') dir += L'\\'; while (*p) { add_path(dir + p); p += wcslen(p) + 1; } }
-    list_refresh(); update_buttons(); set_status(fmtn((long long)g_items.size()) + L" file(s) in the list. Choose where to save them, then press Make 3MF files.");
+    list_refresh(); update_buttons(); set_status(fmtn((long long)g_items.size()) + L" file(s) in the list. Choose where to save them, then press Make 3MF files."); show_rejected();
 }
 
 // ------------------------------------------------------------------ painting: dark-to-light grey with a soft metallic glint, built once per size
@@ -298,7 +321,7 @@ static LRESULT CALLBACK wnd(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DRAWITEM: { auto* di = (DRAWITEMSTRUCT*)lp; if (di->CtlID == ID_TAB_ENC) { draw_tab(di, g_tab == 0); return TRUE; } if (di->CtlID == ID_TAB_ABOUT) { draw_tab(di, g_tab == 1); return TRUE; } break; }
     case WM_DROPFILES: { HDROP d = (HDROP)wp; if (!g_busy) { UINT n = DragQueryFileW(d, 0xFFFFFFFF, NULL, 0); for (UINT i = 0; i < n; i++) { wchar_t p[MAX_PATH * 4]; DragQueryFileW(d, i, p, MAX_PATH * 4); add_path(p); }
         list_refresh(); update_buttons(); show_tab(0); set_status(fmtn((long long)g_items.size()) + L" file(s) in the list. Choose where to save them, then press Make 3MF files."); }
-        DragFinish(d); return 0; }
+        DragFinish(d); show_rejected(); return 0; }
     case WM_DEVICECHANGE: {
         if (wp == DBT_DEVICEARRIVAL || wp == DBT_DEVICEREMOVECOMPLETE) {
             auto* h = (DEV_BROADCAST_HDR*)lp; int letter = 0;
@@ -327,7 +350,8 @@ static LRESULT CALLBACK wnd(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             ListView_SetItemText(g_list, m->index, 2, (LPWSTR)a.c_str()); ListView_SetItemText(g_list, m->index, 3, (LPWSTR)c.c_str()); ListView_SetItemText(g_list, m->index, 4, (LPWSTR)it.status.c_str()); }
         if (m->frac >= 0) SendMessageW(g_prog, PBM_SETPOS, (WPARAM)(m->frac * 1000), 0);
         delete m; return 0; }
-    case WM_JOBDONE: { W* s = (W*)lp; g_busy = false; SendMessageW(g_prog, PBM_SETPOS, 1000, 0); set_status(*s); delete s; update_buttons(); return 0; }
+    case WM_JOBDONE: { Done* d = (Done*)lp; g_busy = false; SendMessageW(g_prog, PBM_SETPOS, 1000, 0); set_status(d->status); update_buttons();
+        show_help_box(L"Some files could not be used", L"These files are not what their names say, or are damaged:", d->notes); delete d; return 0; }
     case WM_CLOSE: if (g_busy) { g_stop = true; } DestroyWindow(hw); return 0;
     case WM_DESTROY: PostQuitMessage(0); return 0;
     }

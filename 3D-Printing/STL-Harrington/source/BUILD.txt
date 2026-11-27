@@ -4,6 +4,7 @@ Created with the assistance of Claude AI. The formal directing and structure beh
 FILES
 stlh_app.cpp    the Windows program (window, file list, drive detection, background worker)
 stlh_core.h     reading STL/OBJ, three triangle orders, packing, .stlh header, self-check, restoring to STL
+file_help.h     spots the wrong kind of file (by name and by what is inside) and explains what to use instead (27 Nov 2026)
 stlx3.h         the mesh coder (encode / decode). In this copy the names FAR and far are written SX_FAR and farv,
                 because Windows headers define FAR and far as macros. The coding is the same as the benchmarked version.
 stlh.rc, stlh.manifest   version information, DPI awareness, common controls 6, long paths
