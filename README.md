@@ -115,7 +115,7 @@ The only changed file is `compress.c`; see `compress.c.patch`.
 
 ## Licenses
 
-- `RustyFiles-Speed-Upgrade/`: a speed upgrade for the open source file manager rustyfiles ([download for Windows](https://github.com/CombaryMaker/Harringtons_Insights/raw/main/RustyFiles-Speed-Upgrade/RustyFiles-Speed-Upgrade-Windows.zip)). The original code is MIT, copyright Özer Güzel. The changes are NOT MIT: copyright (c) 2026 Michael Hugh Harrington, Patent Pending; free for personal use and non-commercial research, commercial use needs a license. See `RustyFiles-Speed-Upgrade/NOTICE.txt`.
+- `FLS-File/`: FLS File (Faster, Leaner, Smarter), a file manager based on the open source program rustyfiles. The original code is MIT, copyright Özer Güzel. The changes are NOT MIT: copyright (c) 2026 Michael Hugh Harrington, Patent Pending; free for personal use and non-commercial research, commercial use needs a license. See `FLS-File/NOTICE.txt`.
 - HCM and the xz-hi / benchmark scripts: MIT, Copyright (c) 2026 Michael Harrington (see `LICENSE`).
 - `H-Deflate/`: MIT (from 7 November 2026; previously Patent Pending). See `H-Deflate/LICENSE.txt`.
 - `HX/`: NOT MIT. Copyright (c) 2026 Michael Hugh Harrington, all rights reserved, Patent Pending (U.S. Provisional App. 64/192,843). Free for personal use by individuals and for non-commercial research, peer review and scientific study; commercial use needs a license. See `HX/LICENSE.txt`.

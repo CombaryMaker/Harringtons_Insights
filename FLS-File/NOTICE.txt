@@ -1,4 +1,4 @@
-RUSTY FILES SPEED UPGRADE - PATENT PENDING
+FLS FILE - FASTER, LEANER, SMARTER - PATENT PENDING
 Changes copyright (c) 2026 Michael Hugh Harrington. All rights reserved.
 
 PATENT PENDING applies to the level-by-level sorting method, which comes from Harrington's
@@ -6,7 +6,7 @@ Sets and cascades. The text search uses known techniques and is not claimed as a
 pending method.
 
 ORIGINAL PROGRAM
-rustyfiles is copyright (c) 2026 Özer Güzel (gelenmedya) and is released under the MIT License.
+FLS File is based on rustyfiles, which is copyright (c) 2026 Özer Güzel (gelenmedya) and released under the MIT License.
 That license and copyright notice are kept in LICENSE-original-rustyfiles-MIT.txt and still
 apply to all of the original code, including original code shown in the patch, the changed
 files and the test program.
@@ -19,4 +19,4 @@ granted for commercial use.
 Contact: Michael Hugh Harrington, michaelhh@gmail.com
 
 This is independent work. It is not made, endorsed or reviewed by the rustyfiles project.
-The name is used only to say which program was sped up.
+The rustyfiles name is used only to say which program FLS File is based on.
