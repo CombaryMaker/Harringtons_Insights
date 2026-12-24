@@ -7,7 +7,10 @@ speed. This upgrade makes its sorting, filtering and name searching faster and g
 results as the original.
 Original program: https://github.com/gelenmedya/rustyfiles (version 1.3.4, commit d45341583)
 
-RESULT
+DOWNLOAD FOR WINDOWS (beta, 64-bit, no install needed)
+https://github.com/CombaryMaker/Harringtons_Insights/raw/main/RustyFiles-Speed-Upgrade/RustyFiles-Speed-Upgrade-Windows.zip
+
+RESULT: SORTING, FILTERING AND SEARCHING
 86 races against the original: 84 faster, 2 even, 0 slower.
   Sort by name                     2.4 to 5.2 times as fast
   Sort by date                     3.2 to 4.5 times as fast
@@ -18,6 +21,25 @@ RESULT
   Filter box                       1.0 to 5.6 times as fast
   Open/Save dialog file types      1.0 to 7.9 times as fast
   Type-ahead                       1.2 to 3.1 times as fast
+
+RESULT: OPENING A FOLDER ON WINDOWS
+A tie. The upgrade does not open folders noticeably faster. Sorting is a small part of opening
+a folder; the rest is starting the program, reading the disk and drawing the window.
+
+  Folder                          Sorted by   Original    Upgrade     Upgrade's time
+  25,492 real files               Name        257.7 ms    257.4 ms     99.9%
+  25,492 real files               Date        273.7 ms    274.1 ms    100.1%
+  25,492 real files               Type        275.1 ms    274.6 ms     99.8%
+  100,000 files (the project's    Name        289.8 ms    274.4 ms     94.7%
+  own speed-test folder)          Date        289.0 ms    291.2 ms    100.8%
+                                  Type        275.3 ms    291.1 ms    105.8%
+
+The two largest gaps, one each way, are about one screen refresh. Processor time was lower with
+the upgrade in all 6 tests, by 2% to 7%.
+
+Measured with the project's own speed test: from starting the program to the window standing
+still, median of 11 runs each, taking turns, after a warm-up. Both programs were built the same
+way from source. Machine: AMD Ryzen 5 7500X3D, 16 GB, SSD, Windows 11 Home.
 
 HOW IT WORKS
 The original sorts by comparing files two at a time. The upgrade gives every file one number
@@ -37,15 +59,15 @@ WHAT WAS TESTED
 - Machine: cloud Linux server, Intel Xeon 2.30 GHz, 2 cores.
 
 SCOPE
-- These are times for the sorting, filtering and matching steps, not for the whole program.
-  Opening a folder also includes reading the disk and drawing the window, which are not
-  changed here and were not timed.
-- The changed Windows search code compiles for Windows. It has not been run on Windows yet,
-  and there is no ready-made program file in this folder.
+- The 86 races time the sorting, filtering and matching steps on their own, on Linux.
+- The project's Windows search tests give the same result for both versions under a Windows
+  emulator: 39 pass, and the same 2 fail in the original and in the upgrade.
+- Windows Security scanned the Windows program and found no threats.
 - Files with exactly the same name and details, which can appear when several folders are
   listed together, now keep the order they arrived in. The original left that order open.
 
 FILES
+  RustyFiles-Speed-Upgrade-Windows.zip   the upgraded program for Windows
   rustyfiles-speed-upgrade.patch   all changes, to apply to commit d45341583
   changed-files                    the full changed source files
   test-harness                     the race program (expects the original in ../orig and the
