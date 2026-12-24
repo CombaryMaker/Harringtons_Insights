@@ -1,0 +1,1110 @@
+diff --git a/crates/rf-core/src/entry.rs b/crates/rf-core/src/entry.rs
+index 50a745ef7..f4ed9f796 100644
+--- a/crates/rf-core/src/entry.rs
++++ b/crates/rf-core/src/entry.rs
+@@ -149,8 +149,8 @@ enum Cond {
+     Regex(regex::Regex),
+     /// `*` / `?` patterns, folded.
+     Patterns(Vec<String>),
+-    /// Folded: see [`contains_folded`].
+-    Text(String),
++    /// Folded: see [`contains_folded`]. The needle is there for a plain ASCII text.
++    Text(String, Option<crate::textfind::Needle>),
+ }
+ 
+ impl Query {
+@@ -164,7 +164,11 @@ impl Query {
+             Some(re) => Cond::Regex(re),
+             None if p.contains(['*', '?']) => Cond::Patterns(p.split(';').map(|p| fold_case(p.trim())).filter(|p| !p.is_empty()).collect()),
+             // (folded once here, not once per name)
+-            None => Cond::Text(fold_case(p)),
++            None => {
++                let t = fold_case(p);
++                let needle = t.is_ascii().then(|| crate::textfind::Needle::new(t.as_bytes()));
++                Cond::Text(t, needle)
++            }
+         };
+         let conds = if text.is_empty() {
+             Vec::new()
+@@ -181,7 +185,8 @@ impl Query {
+             || self.conds.iter().any(|c| match c {
+                 Cond::Regex(re) => re.is_match(name),
+                 Cond::Patterns(p) => matches_folded(p, name),
+-                Cond::Text(t) => contains_folded(name, t),
++                Cond::Text(_, Some(n)) if name.is_ascii() => n.is_in(name.as_bytes()),
++                Cond::Text(t, _) => contains_folded(name, t),
+             })
+     }
+ }
+@@ -205,18 +210,31 @@ fn matches_folded(patterns: &[String], name: &str) -> bool {
+     if patterns.iter().any(|p| p == "*" || p == "*.*") {
+         return true;
+     }
+-    if name.is_ascii() && patterns.iter().all(|p| p.is_ascii()) {
+-        return patterns.iter().any(|p| glob_ascii(p.as_bytes(), name.as_bytes()));
++    if name.is_ascii() {
++        // (a pattern with another letter in it asks for that letter, which this name does not have)
++        return patterns.iter().any(|p| p.is_ascii() && glob_ascii::<true>(p.as_bytes(), name.as_bytes()));
+     }
+     let name: Vec<char> = fold_case(name).chars().collect();
+     patterns.iter().any(|p| glob(&p.chars().collect::<Vec<_>>(), &name))
+ }
+ 
+-/// [`glob`] on an ASCII name against a lowercase ASCII pattern, without case.
+-fn glob_ascii(p: &[u8], s: &[u8]) -> bool {
++/// [`glob`] on an ASCII name against an ASCII pattern, without case. `LOWER`: the pattern is in lower case already.
++fn glob_ascii<const LOWER: bool>(p: &[u8], s: &[u8]) -> bool {
++    let same = |p: u8, s: u8| if LOWER { p == s.to_ascii_lowercase() } else { p.eq_ignore_ascii_case(&s) };
++    // The letters after the last `*` or `?` end the name, or nothing matches: "*.pdf" is answered here for most names.
++    if let (Some(&f), Some(&g)) = (p.first(), s.first())
++        && !matches!(f, b'*' | b'?')
++        && !same(f, g)
++    {
++        return false;
++    }
++    let tail = p.iter().rev().take_while(|c| !matches!(c, b'*' | b'?')).count();
++    if tail > s.len() || !p[p.len() - tail..].iter().rev().zip(s.iter().rev()).all(|(&p, &s)| same(p, s)) {
++        return false;
++    }
+     let (mut pi, mut si, mut star, mut mark) = (0, 0, None, 0);
+     while si < s.len() {
+-        if pi < p.len() && (p[pi] == b'?' || p[pi] == s[si].to_ascii_lowercase()) {
++        if pi < p.len() && (p[pi] == b'?' || same(p[pi], s[si])) {
+             pi += 1;
+             si += 1;
+         } else if pi < p.len() && p[pi] == b'*' {
+@@ -237,9 +255,18 @@ fn glob_ascii(p: &[u8], s: &[u8]) -> bool {
+     pi == p.len()
+ }
+ 
++/// Does the ASCII `name` match the lower-case ASCII pattern `p` (`*`, `?`), in any case?
++pub fn glob_plain(p: &[u8], name: &[u8]) -> bool {
++    glob_ascii::<true>(p, name)
++}
++
+ /// Does `name` match one of the patterns of `spec` ("*.txt;*.md", "*.*", "rapor-??.pdf")?
+ /// Case-insensitive, like Windows.
+ pub fn matches_patterns(spec: &str, name: &str) -> bool {
++    // (plain ASCII on both sides, nearly every call: nothing is made for the name or the patterns)
++    if spec.is_ascii() && name.is_ascii() {
++        return spec.split(';').map(str::trim).filter(|p| !p.is_empty()).any(|p| p == "*" || p == "*.*" || glob_ascii::<false>(p.as_bytes(), name.as_bytes()));
++    }
+     let name: Vec<char> = fold_case(name).chars().collect();
+     spec.split(';').map(|p| fold_case(p.trim())).filter(|p| !p.is_empty()).any(|p| p == "*" || p == "*.*" || glob(&p.chars().collect::<Vec<_>>(), &name))
+ }
+@@ -271,8 +298,7 @@ fn glob(p: &[char], s: &[char]) -> bool {
+ 
+ pub fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
+     if needle.is_ascii() && haystack.is_ascii() {
+-        let n = needle.as_bytes();
+-        haystack.as_bytes().windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
++        crate::textfind::Needle::new(needle.as_bytes()).is_in(haystack.as_bytes())
+     } else {
+         fold_case(haystack).contains(&fold_case(needle))
+     }
+@@ -286,8 +312,11 @@ pub fn contains_folded(haystack: &str, folded_needle: &str) -> bool {
+         return true;
+     }
+     if folded_needle.is_ascii() && haystack.is_ascii() {
+-        let n = folded_needle.as_bytes();
+-        return haystack.as_bytes().windows(n.len()).any(|w| w.eq_ignore_ascii_case(n));
++        return crate::textfind::Needle::new(folded_needle.as_bytes()).is_in(haystack.as_bytes());
++    }
++    if haystack.is_ascii() {
++        // (its folded form is ASCII too, and the text asks for a letter that is not)
++        return false;
+     }
+     thread_local! {
+         static NAME: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+@@ -409,7 +438,15 @@ pub fn typeahead_row(names: &[impl AsRef<str>], typed: &str, from: usize) -> Opt
+         return None;
+     }
+     let start = from % n;
+-    (0..n).map(|k| (start + k) % n).find(|&i| fold_case(names[i].as_ref()).starts_with(&needle))
++    let plain = needle.is_ascii();
++    let hit = |name: &str| {
++        // (an ASCII name folds to its lower case: compared as it is, with no text made for it)
++        if name.is_ascii() {
++            return plain && name.len() >= needle.len() && name.as_bytes()[..needle.len()].eq_ignore_ascii_case(needle.as_bytes());
++        }
++        fold_case(name).starts_with(&needle)
++    };
++    (start..n).chain(0..start).find(|&i| hit(names[i].as_ref()))
+ }
+ 
+ /// The regular expression of a filter text written as `re:<pattern>` (the prefix in any case),
+@@ -694,7 +731,25 @@ fn shared_ext(raw: &str) -> Arc<str> {
+     use std::collections::HashMap;
+     thread_local! {
+         static EXTS: RefCell<HashMap<Box<str>, Arc<str>>> = RefCell::new(HashMap::new());
++        // The extensions met last, by length and two letters: a folder has a few, over and over.
++        static RECENT: RefCell<[Option<Arc<str>>; 64]> = const { RefCell::new([const { None }; 64]) };
++    }
++    let b = raw.as_bytes();
++    let slot = match (b.first(), b.last()) {
++        (Some(&f), Some(&l)) => (b.len() ^ (usize::from(f) << 2) ^ (usize::from(l) * 5)) & 63,
++        _ => 0,
++    };
++    // (only a text that is its own lower case is ever in there as it stands)
++    if let Some(a) = RECENT.with(|r| r.borrow()[slot].as_ref().filter(|a| ***a == *raw).cloned()) {
++        return a;
+     }
++    let a = known_ext(raw, &EXTS);
++    if *a == *raw {
++        RECENT.with(|r| r.borrow_mut()[slot] = Some(a.clone()));
++    }
++    return a;
++
++    fn known_ext(raw: &str, exts: &'static std::thread::LocalKey<RefCell<HashMap<Box<str>, Arc<str>>>>) -> Arc<str> {
+     // most extensions are lower-case already: no allocation to look them up
+     let lower;
+     let key: &str = if raw.bytes().any(|b| b.is_ascii_uppercase()) || !raw.is_ascii() {
+@@ -703,7 +758,7 @@ fn shared_ext(raw: &str) -> Arc<str> {
+     } else {
+         raw
+     };
+-    EXTS.with(|m| {
++    exts.with(|m| {
+         let mut m = m.borrow_mut();
+         if let Some(a) = m.get(key) {
+             return a.clone();
+@@ -715,4 +770,5 @@ fn shared_ext(raw: &str) -> Arc<str> {
+         }
+         a
+     })
++    }
+ }
+diff --git a/crates/rf-core/src/fastsort.rs b/crates/rf-core/src/fastsort.rs
+new file mode 100644
+index 000000000..b3c7db309
+--- /dev/null
++++ b/crates/rf-core/src/fastsort.rs
+@@ -0,0 +1,263 @@
++// Copyright (c) 2026 Michael Hugh Harrington. All rights reserved. PATENT PENDING. See NOTICE.txt.
++
++//! The order of a file list, worked out level by level instead of pair by pair.
++//!
++//! WHY: a comparison sort asks about ~n·log₂ n pairs, and each question walks two entries (two cache misses) and two names. Here
++//! each level of the sort (folders first, the column, the name) is turned once into one plain number per entry; the numbers are
++//! sorted, and only the entries a level could not tell apart go down to the next one. A name is the last level, read 8 bytes at a
++//! time the same way, so most names are settled by one number.
++//!
++//! The order is exactly the one of [`SortSpec::compare`](crate::sort::SortSpec::compare) and its siblings. Entries that are equal
++//! there in everything (the same name twice, in a list from several folders) keep the order they came in.
++
++use std::cmp::Ordering;
++
++use crate::entry::Entry;
++use crate::sort::{NameKeys, SortDir};
++
++/// One question of the sort, asked of the entries that all the questions before it left equal.
++pub(crate) enum Level<'a> {
++    /// A number per entry, smallest first (the direction is already in it).
++    Num(&'a dyn Fn(u32, &Entry) -> u64),
++    /// The shown name, in [`natural_cmp`](crate::sort::natural_cmp)'s order.
++    Name(SortDir),
++}
++
++#[derive(Clone, Copy)]
++struct Rec {
++    k: u64,
++    i: u32,
++}
++
++/// Under this many entries the names are compared directly, from where they are known to differ.
++const SMALL: usize = 24;
++
++pub(crate) fn sort(entries: &[Entry], levels: &[Level], idx: &mut [u32], collate: Option<fn(char, char) -> Ordering>) {
++    let mut recs: Vec<Rec> = idx.iter().map(|&i| Rec { k: 0, i }).collect();
++    let mut s = Sorter { entries, levels, keys: Keys::new(entries.len()), hard: None, collate };
++    s.level(&mut recs, 0);
++    for (to, r) in idx.iter_mut().zip(&recs) {
++        *to = r.i;
++    }
++}
++
++struct Sorter<'a> {
++    entries: &'a [Entry],
++    levels: &'a [Level<'a>],
++    keys: Keys,
++    /// The full weights of the names the byte keys stop short in, made when two of them first meet.
++    hard: Option<NameKeys>,
++    collate: Option<fn(char, char) -> Ordering>,
++}
++
++impl Sorter<'_> {
++    fn level(&mut self, recs: &mut [Rec], l: usize) {
++        if recs.len() < 2 {
++            return;
++        }
++        let levels = self.levels;
++        match levels.get(l) {
++            None => recs.sort_unstable_by_key(|r| r.i),
++            Some(Level::Num(f)) => {
++                for r in recs.iter_mut() {
++                    r.k = f(r.i, &self.entries[r.i as usize]);
++                }
++                sort_recs(recs);
++                runs(recs, |run| self.level(run, l + 1));
++            }
++            Some(&Level::Name(dir)) => {
++                for r in recs.iter() {
++                    self.keys.make(r.i, self.entries[r.i as usize].shown());
++                }
++                self.names(recs, 0);
++                if dir == SortDir::Desc {
++                    // (entries equal by name go on to the next level after the turn, not before it)
++                    recs.reverse();
++                }
++                self.same_names(recs, l);
++            }
++        }
++    }
++
++    /// Sorts by name, ascending, entries whose keys are alike in their first `at` bytes.
++    fn names(&mut self, recs: &mut [Rec], at: usize) {
++        if recs.len() < 2 {
++            return;
++        }
++        if recs.len() <= SMALL {
++            if recs.iter().any(|r| self.keys.stops_short(r.i)) {
++                return self.names_in_full(recs);
++            }
++            let (keys, entries) = (&self.keys, self.entries);
++            recs.sort_unstable_by(|a, b| {
++                keys.rest(a.i, at).cmp(keys.rest(b.i, at)).then_with(|| entries[a.i as usize].shown().cmp(entries[b.i as usize].shown()))
++            });
++            return;
++        }
++        for r in recs.iter_mut() {
++            r.k = self.keys.eight(r.i, at);
++        }
++        sort_recs(recs);
++        runs(recs, |run| {
++            // 0 is only ever past the end of a key: a last byte of 0 means these keys ended, all of them alike
++            if run[0].k & 0xff != 0 {
++                self.names(run, at + 8);
++            } else if self.keys.stops_short(run[0].i) {
++                self.names_in_full(run);
++            } else {
++                // alike in every weight: their exact bytes, as `natural_cmp` breaks the tie
++                let entries = self.entries;
++                run.sort_unstable_by(|a, b| entries[a.i as usize].shown().cmp(entries[b.i as usize].shown()));
++            }
++        });
++    }
++
++    /// Names with characters whose place the platform's collation gives.
++    fn names_in_full(&mut self, recs: &mut [Rec]) {
++        let entries = self.entries;
++        if recs.len() <= SMALL && self.hard.is_none() {
++            let c = self.collate;
++            recs.sort_unstable_by(|a, b| crate::sort::natural_cmp_inner(c, entries[a.i as usize].shown(), entries[b.i as usize].shown()));
++            return;
++        }
++        let keys = &self.keys;
++        let hard = self.hard.get_or_insert_with(|| {
++            let of: Vec<u32> = (0..entries.len() as u32).filter(|&i| keys.stops_short(i)).collect();
++            NameKeys::new(entries, &of, self.collate)
++        });
++        recs.sort_unstable_by(|a, b| hard.compare(a.i, b.i, &entries[a.i as usize], &entries[b.i as usize]));
++    }
++
++    /// Hands each run of the very same name (a list from several folders has them) to the next level.
++    fn same_names(&mut self, recs: &mut [Rec], l: usize) {
++        let entries = self.entries;
++        let name = |r: &Rec| entries[r.i as usize].shown();
++        let mut from = 0;
++        while from < recs.len() {
++            let mut to = from + 1;
++            while to < recs.len() && name(&recs[from]) == name(&recs[to]) {
++                to += 1;
++            }
++            self.level(&mut recs[from..to], l + 1);
++            from = to;
++        }
++    }
++}
++
++fn sort_recs(recs: &mut [Rec]) {
++    // (a level that says the same of every entry, the size of folders for one, costs one pass)
++    if recs.iter().any(|r| r.k != recs[0].k) {
++        recs.sort_unstable_by_key(|r| r.k);
++    }
++}
++
++/// Calls `f` for every run of two or more records with the same number.
++fn runs(recs: &mut [Rec], mut f: impl FnMut(&mut [Rec])) {
++    let mut from = 0;
++    while from < recs.len() {
++        let k = recs[from].k;
++        let mut to = from + 1;
++        while to < recs.len() && recs[to].k == k {
++            to += 1;
++        }
++        if to - from > 1 {
++            f(&mut recs[from..to]);
++        }
++        from = to;
++    }
++}
++
++/// A byte key per name that compares, byte by byte, as [`natural_cmp`](crate::sort::natural_cmp) compares the names. A character
++/// only the collation can place is [`PAST`], and the key stops there: two keys that both stop short at the same place need the
++/// names themselves. No byte of a key is 0.
++struct Keys {
++    bytes: Vec<u8>,
++    spans: Vec<(u32, u32)>,
++    ascii: [u8; 128],
++}
++
++const PAST: u8 = 255;
++const NO_KEY: (u32, u32) = (u32::MAX, 0);
++
++impl Keys {
++    fn new(entries: usize) -> Keys {
++        let mut ascii = [0; 128];
++        for (c, to) in ascii.iter_mut().enumerate() {
++            *to = crate::sort::weight_byte(c as u8 as char).unwrap_or(PAST);
++        }
++        Keys { bytes: Vec::new(), spans: vec![NO_KEY; entries], ascii }
++    }
++
++    fn make(&mut self, i: u32, name: &str) {
++        if self.spans[i as usize] != NO_KEY {
++            return;
++        }
++        let start = self.bytes.len();
++        let b = name.as_bytes();
++        self.bytes.reserve(b.len() * 2 + 16);
++        let mut at = 0;
++        while at < b.len() {
++            let c = b[at];
++            if c.is_ascii_digit() {
++                let end = at + b[at..].iter().take_while(|d| d.is_ascii_digit()).count();
++                let run = &b[at..end];
++                let digits = &run[run.iter().take_while(|&&d| d == b'0').count()..];
++                // the value (longer is bigger), then the shorter run first: see `cmp_digits`. A length that does not fit a byte
++                // is above all that do, and the key stops there.
++                self.bytes.push(self.ascii[b'0' as usize]);
++                if digits.len() > 250 {
++                    self.bytes.push(PAST);
++                    break;
++                }
++                self.bytes.push(digits.len() as u8 + 1);
++                self.bytes.extend_from_slice(digits);
++                if run.len() > 250 {
++                    self.bytes.push(PAST);
++                    break;
++                }
++                self.bytes.push(run.len() as u8 + 1);
++                at = end;
++            } else if c < 128 {
++                self.bytes.push(self.ascii[c as usize]);
++                at += 1;
++            } else {
++                let Some(ch) = name[at..].chars().next() else { break };
++                match crate::sort::weight_byte(ch) {
++                    Some(w) => self.bytes.push(w),
++                    None => {
++                        self.bytes.push(PAST);
++                        break;
++                    }
++                }
++                at += ch.len_utf8();
++            }
++        }
++        self.spans[i as usize] = (start as u32, (self.bytes.len() - start) as u32);
++    }
++
++    fn key(&self, i: u32) -> &[u8] {
++        let (start, len) = self.spans[i as usize];
++        if len == 0 { &[] } else { &self.bytes[start as usize..(start + len) as usize] }
++    }
++
++    fn rest(&self, i: u32, at: usize) -> &[u8] {
++        self.key(i).get(at..).unwrap_or(&[])
++    }
++
++    /// Eight bytes of the key from `at`, the first the most significant, zeros past its end.
++    fn eight(&self, i: u32, at: usize) -> u64 {
++        let rest = self.rest(i, at);
++        match rest.first_chunk::<8>() {
++            Some(b) => u64::from_be_bytes(*b),
++            None => {
++                let mut b = [0; 8];
++                b[..rest.len()].copy_from_slice(rest);
++                u64::from_be_bytes(b)
++            }
++        }
++    }
++
++    fn stops_short(&self, i: u32) -> bool {
++        self.key(i).last() == Some(&PAST)
++    }
++}
+diff --git a/crates/rf-core/src/lib.rs b/crates/rf-core/src/lib.rs
+index 9d7267d30..d602e4bb0 100644
+--- a/crates/rf-core/src/lib.rs
++++ b/crates/rf-core/src/lib.rs
+@@ -25,6 +25,8 @@ pub mod propcols;
+ pub mod rename;
+ pub mod shelf;
+ pub mod sort;
++mod fastsort;
++pub mod textfind;
+ pub mod sortkeys;
+ pub mod dcjpeg;
+ pub mod thumbcache;
+diff --git a/crates/rf-core/src/sort.rs b/crates/rf-core/src/sort.rs
+index 5ac9c0d5b..e86ba9fef 100644
+--- a/crates/rf-core/src/sort.rs
++++ b/crates/rf-core/src/sort.rs
+@@ -196,14 +196,6 @@ impl SortSpec {
+         self.directed(ra.cmp(&rb).then_with(names))
+     }
+ 
+-    /// Whether this sort breaks many ties by name, so that making each name's key once
+-    /// ([`NameKeys`]) pays: a sort by name, and the keys most entries share a value of (type,
+-    /// tag, folder, sync state). A sort by a date or the size meets few ties, and its names are
+-    /// compared directly; so does a key added later until it is listed here.
+-    fn names_decide(&self) -> bool {
+-        matches!(self.key, SortKey::Name | SortKey::Type | SortKey::Tag | SortKey::Path | SortKey::Sync)
+-    }
+-
+     /// Sorts indices into `entries` (we sort indices, not entries, so re-sorting is cheap).
+     pub fn sort_indices(&self, entries: &[Entry], idx: &mut [u32]) {
+         // Directory listings often arrive in name order. For a large listing, checking that
+@@ -216,15 +208,7 @@ impl SortSpec {
+         {
+             return;
+         }
+-        if !self.names_decide() {
+-            idx.sort_unstable_by(|&x, &y| self.compare(&entries[x as usize], &entries[y as usize]));
+-            return;
+-        }
+-        let keys = NameKeys::new(entries, idx, COLLATOR.get().copied());
+-        idx.sort_unstable_by(|&x, &y| {
+-            let (a, b) = (&entries[x as usize], &entries[y as usize]);
+-            self.compare_with(a, b, || keys.compare(x, y, a, b))
+-        });
++        self.sort_levels(&SortThen::NONE, entries, &[], idx);
+     }
+ 
+     /// [`sort_indices`](Self::sort_indices) with one rank per entry (`ranks[i]` for `entries[i]`;
+@@ -233,15 +217,104 @@ impl SortSpec {
+         if !self.key.needs_ranks() {
+             return self.sort_indices(entries, idx);
+         }
+-        let rank = |i: u32| ranks.get(i as usize).copied().unwrap_or(crate::sortkeys::NO_RANK);
+-        let keys = NameKeys::new(entries, idx, COLLATOR.get().copied());
+-        idx.sort_unstable_by(|&x, &y| {
+-            let (a, b) = (&entries[x as usize], &entries[y as usize]);
+-            self.compare_ranked_with(a, rank(x), b, rank(y), || keys.compare(x, y, a, b))
+-        });
++        self.sort_levels(&SortThen::NONE, entries, ranks, idx);
++    }
++
++    /// The sort as the questions [`compare_ranked`](Self::compare_ranked) and [`compare_then`](Self::compare_then) ask in turn,
++    /// each a number per entry (see `fastsort`). `ranks` is read for a key that needs one; empty, such a key sorts by name.
++    fn sort_levels(&self, then: &SortThen, entries: &[Entry], ranks: &[u32], idx: &mut [u32]) {
++        use crate::fastsort::Level;
++        use crate::sortkeys::{NO_RANK, SYNC_NONE, sync_rank};
++        // the direction is in the number: descending is its complement
++        let turn = |dir: SortDir, k: u64| if dir == SortDir::Asc { k } else { !k };
++        let signed = |t: i64| t as u64 ^ (1 << 63);
++        let chain: Vec<(SortKey, SortDir)> = std::iter::once((self.key, self.dir)).chain(then.to_list()).collect();
++        let exts = if chain.iter().any(|c| c.0 == SortKey::Type) { ext_ranks(entries, idx) } else { Vec::new() };
++        let ranked = !ranks.is_empty();
++        let rank = |i: u32| ranks.get(i as usize).copied().unwrap_or(NO_RANK);
++
++        let folder = |_: u32, e: &Entry| u64::from(e.is_dir() != self.dirs_first);
++        let by_path = |i: u32, _: &Entry| turn(self.dir, u64::from(rank(i)));
++        // (no tag: last in both directions)
++        let by_tag = |i: u32, _: &Entry| if rank(i) == NO_RANK { u64::MAX } else { turn(self.dir, u64::from(rank(i))) & (u64::MAX >> 1) };
++        type Num<'a> = Box<dyn Fn(u32, &Entry) -> u64 + 'a>;
++        let nums: Vec<Option<Num>> = chain
++            .iter()
++            .map(|&(key, dir)| -> Option<Num> {
++                match key {
++                    SortKey::Name | SortKey::Tag | SortKey::Path => None,
++                    SortKey::Modified => Some(Box::new(move |_, e| turn(dir, signed(e.modified_ms)))),
++                    SortKey::Created => Some(Box::new(move |_, e| turn(dir, signed(e.created_ms)))),
++                    SortKey::Size => Some(Box::new(move |_, e| turn(dir, e.size))),
++                    SortKey::Type => Some(Box::new({
++                        let exts = &exts;
++                        move |i, _| turn(dir, u64::from(exts[i as usize]))
++                    })),
++                    // (no state: last in both directions)
++                    SortKey::Sync => Some(Box::new(move |_, e| match sync_rank(e) {
++                        SYNC_NONE => u64::MAX,
++                        s => turn(dir, u64::from(s)) & (u64::MAX >> 1),
++                    })),
++                }
++            })
++            .collect();
++
++        let mut levels: Vec<Level> = Vec::new();
++        // The folder of the hit comes first in a sort by path (see `compare_ranked_with`).
++        if ranked && self.key == SortKey::Path {
++            levels.push(Level::Num(&by_path));
++        }
++        if self.dirs_first || self.files_first {
++            levels.push(Level::Num(&folder));
++        }
++        if ranked && self.key == SortKey::Tag {
++            levels.push(Level::Num(&by_tag));
++        }
++        for (num, &(_, dir)) in nums.iter().zip(&chain) {
++            levels.push(match num {
++                Some(f) => Level::Num(f),
++                None => Level::Name(dir),
++            });
++        }
++        // what is left is decided by the name: in the direction of the only key, ascending under several
++        if !matches!(levels.last(), Some(Level::Name(_))) {
++            levels.push(Level::Name(if then.is_empty() { self.dir } else { SortDir::Asc }));
++        }
++        crate::fastsort::sort(entries, &levels, idx, COLLATOR.get().copied());
+     }
+ }
+ 
++/// The place of each entry's extension among the extensions of the list, by entry index.
++fn ext_ranks(entries: &[Entry], idx: &[u32]) -> Vec<u32> {
++    let mut ids: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
++    let mut names: Vec<&str> = Vec::new();
++    let mut out = vec![0u32; entries.len()];
++    // (neighbours mostly share the very same `Arc`: the listing hands out one per extension)
++    let mut last: Option<(*const u8, usize, u32)> = None;
++    for &i in idx {
++        let ext: &str = &entries[i as usize].ext;
++        let id = match last {
++            Some((p, n, id)) if p == ext.as_ptr() && n == ext.len() => id,
++            _ => *ids.entry(ext).or_insert_with(|| {
++                names.push(ext);
++                names.len() as u32 - 1
++            }),
++        };
++        last = Some((ext.as_ptr(), ext.len(), id));
++        out[i as usize] = id;
++    }
++    let mut order: Vec<u32> = (0..names.len() as u32).collect();
++    order.sort_unstable_by_key(|&id| names[id as usize]);
++    let mut place = vec![0u32; names.len()];
++    for (at, &id) in order.iter().enumerate() {
++        place[id as usize] = at as u32;
++    }
++    for &i in idx {
++        out[i as usize] = place[out[i as usize] as usize];
++    }
++    out
++}
++
+ /// Weight of the start of a digit run in a [`NameKeys`] key: the weight every digit has, so that
+ /// a run against any other character compares as the digit does in [`natural_cmp`] (no other
+ /// character's weight lies among the ten digits').
+@@ -257,7 +330,7 @@ const DIGIT_RUN: u32 = 0x100 + b'0' as u32;
+ /// A key is one weight per character ([`rank`]), and a digit run is `[DIGIT_RUN, digits without
+ /// leading zeros + 1, each of those digits + 1, all digits + 1]`, which orders two runs as
+ /// `cmp_digits` does: by value, then the shorter run (fewer leading zeros) first.
+-struct NameKeys {
++pub(crate) struct NameKeys {
+     /// Every key, end to end (one block, not one allocation per name: 100,000 of those took a
+     /// quarter of the time).
+     weights: Vec<u32>,
+@@ -275,7 +348,7 @@ struct NameKeys {
+ const NO_KEY: (u32, u32) = (u32::MAX, 0);
+ 
+ impl NameKeys {
+-    fn new(entries: &[Entry], idx: &[u32], collate: Option<fn(char, char) -> Ordering>) -> Self {
++    pub(crate) fn new(entries: &[Entry], idx: &[u32], collate: Option<fn(char, char) -> Ordering>) -> Self {
+         let mut keys = NameKeys { weights: Vec::new(), spans: vec![NO_KEY; entries.len()], others: Vec::new(), collate };
+         for &i in idx {
+             if let Some(e) = entries.get(i as usize) {
+@@ -320,7 +393,7 @@ impl NameKeys {
+     }
+ 
+     /// The order [`natural_cmp`] gives `a` and `b` (entries `x` and `y`).
+-    fn compare(&self, x: u32, y: u32, a: &Entry, b: &Entry) -> Ordering {
++    pub(crate) fn compare(&self, x: u32, y: u32, a: &Entry, b: &Entry) -> Ordering {
+         let (Some((sa, ka)), Some((sb, kb))) = (self.key(x), self.key(y)) else {
+             return natural_cmp_inner(self.collate, a.shown(), b.shown());
+         };
+@@ -449,7 +522,7 @@ impl SortSpec {
+         if then.is_empty() || self.key.needs_ranks() {
+             return self.sort_indices(entries, idx);
+         }
+-        idx.sort_unstable_by(|&x, &y| self.compare_then(then, &entries[x as usize], &entries[y as usize]));
++        self.sort_levels(then, entries, &[], idx);
+     }
+ }
+ 
+@@ -482,7 +555,7 @@ pub fn natural_cmp_with(collate: fn(char, char) -> Ordering, a: &str, b: &str) -
+     natural_cmp_inner(Some(collate), a, b)
+ }
+ 
+-fn natural_cmp_inner(collate: Option<fn(char, char) -> Ordering>, a: &str, b: &str) -> Ordering {
++pub(crate) fn natural_cmp_inner(collate: Option<fn(char, char) -> Ordering>, a: &str, b: &str) -> Ordering {
+     if a.is_ascii() && b.is_ascii() {
+         return natural_ascii(a.as_bytes(), b.as_bytes()).then_with(|| a.cmp(b));
+     }
+@@ -551,7 +624,26 @@ fn cmp_digits(x: &[u8], y: &[u8]) -> Ordering {
+     tx.len().cmp(&ty.len()).then_with(|| tx.cmp(ty)).then_with(|| x.len().cmp(&y.len()))
+ }
+ 
++/// [`rank`] of every ASCII character, for a non-Turkish and a Turkish locale (they differ in `I`).
++static ASCII_RANKS: [[u16; 128]; 2] = {
++    let mut t = [[0u16; 128]; 2];
++    let mut c = 0;
++    while c < 128 {
++        let l = (c as u8).to_ascii_lowercase();
++        let w = match l {
++            b'a'..=b'z' => 0x1000 + (l - b'a') as u16 * 4,
++            b'0'..=b'9' => 0x100 + l as u16,
++            _ => l as u16,
++        };
++        t[0][c] = w;
++        t[1][c] = if c == b'I' as usize { w - 2 } else { w };
++        c += 1;
++    }
++    t
++};
++
+ fn natural_ascii(a: &[u8], b: &[u8]) -> Ordering {
++    let ranks = &ASCII_RANKS[usize::from(turkish())];
+     let (mut i, mut j) = (0, 0);
+     while i < a.len() && j < b.len() {
+         let (ca, cb) = (a[i], b[j]);
+@@ -564,9 +656,12 @@ fn natural_ascii(a: &[u8], b: &[u8]) -> Ordering {
+             i = ea;
+             j = eb;
+         } else {
+-            let (la, lb) = (rank(ca as char), rank(cb as char));
+-            if la != lb {
+-                return la.cmp(&lb);
++            // (the same byte has the same weight: most pairs of a sorted list share their start)
++            if ca != cb {
++                let (la, lb) = (ranks[usize::from(ca & 127)], ranks[usize::from(cb & 127)]);
++                if la != lb {
++                    return la.cmp(&lb);
++                }
+             }
+             i += 1;
+             j += 1;
+@@ -757,6 +852,17 @@ fn rank(c: char) -> u32 {
+     }
+ }
+ 
++/// [`rank`] in one byte, in the same order and never 0; `None` for a character the collation places (`OTHER` and above).
++pub(crate) fn weight_byte(c: char) -> Option<u8> {
++    match rank(c) {
++        w @ 0..0x80 => Some(w as u8 + 1),
++        w @ 0x80..0x1000 => Some(if w >= DIGIT_RUN { 129 } else { return None }),
++        // (letters stand 4 apart, the Turkish ones 2 beside their base: every weight is even, the last 0x1000 + 100)
++        w @ 0x1000..OTHER => Some(130 + ((w - 0x1000) / 2) as u8),
++        _ => None,
++    }
++}
++
+ /// The letter an accented Latin letter is written on (`l` in lower case): á, ă, â, ạ are an a, đ a d, ơ an o, ư a u, é an e. Such a
+ /// name sorts by its letters, as Explorer sorts it, where the weights above put every one of them after z (Vietnamese names,
+ /// Discord, 2026-12-20; French and German names the same). The Turkish letters keep their own places above. `None` for anything
+@@ -793,6 +899,10 @@ fn latin_base(l: char) -> Option<char> {
+         0x1EF2..=0x1EF9 => return Some('y'),
+         _ => {}
+     }
++    // (every letter of the table is in the Latin blocks: a Han, kana, Cyrillic or Arabic name does not read it through per character)
++    if !('\u{C0}'..'\u{250}').contains(&l) {
++        return None;
++    }
+     GROUPS.iter().find(|(letters, _)| letters.contains(l)).map(|&(_, base)| base)
+ }
+ 
+diff --git a/crates/rf-core/src/textfind.rs b/crates/rf-core/src/textfind.rs
+new file mode 100644
+index 000000000..3d12697b8
+--- /dev/null
++++ b/crates/rf-core/src/textfind.rs
+@@ -0,0 +1,225 @@
++// Copyright (c) 2026 Michael Hugh Harrington. All rights reserved. See NOTICE.txt.
++
++//! Finding a short ASCII text in names without case: what the filter box and the name index do for every name there is.
++//!
++//! Two bytes of the text, picked for being rare in file names, are looked for 16 places at a time; only a place that has both is
++//! compared in full. [`Needle::mark_names`] goes over the index's name pool in one sweep instead of name by name.
++
++/// An ASCII text to find, any case.
++#[derive(Clone, Debug)]
++pub struct Needle {
++    text: Box<[u8]>,
++    /// The places of the two bytes looked for (the same place for a text of one byte).
++    at: [usize; 2],
++}
++
++/// How common a byte is in file names, roughly: higher is more common.
++fn common(b: u8) -> u8 {
++    match b.to_ascii_lowercase() {
++        b'e' => 20,
++        b't' | b's' | b'a' | b'i' => 18,
++        b'r' | b'n' | b'o' => 17,
++        b'c' | b'l' => 14,
++        b'.' | b'_' | b'-' | b'd' | b'p' | b'm' => 13,
++        b'0'..=b'9' => 12,
++        b'u' | b'h' | b'f' | b'g' | b'b' | b' ' => 10,
++        b'y' | b'x' | b'v' | b'w' | b'k' | b'j' => 6,
++        _ => 3,
++    }
++}
++
++/// `(b | or) == is` holds for `n` in either case (`is` is `n` with `or` set), and for no other letter.
++fn probe(n: u8) -> (u8, u8) {
++    if n.is_ascii_alphabetic() { (0x20, n | 0x20) } else { (0, n) }
++}
++
++impl Needle {
++    /// `text` is ASCII; its case does not matter.
++    pub fn new(text: &[u8]) -> Needle {
++        debug_assert!(text.is_ascii());
++        let mut at = [0, text.len().saturating_sub(1)];
++        for (i, &b) in text.iter().enumerate() {
++            if common(b) < common(text[at[0]]) {
++                at[0] = i;
++            }
++        }
++        if at[1] == at[0] && at[0] > 0 {
++            at[1] = 0;
++        }
++        for (i, &b) in text.iter().enumerate() {
++            if i != at[0] && common(b) < common(text[at[1]]) {
++                at[1] = i;
++            }
++        }
++        Needle { text: text.into(), at }
++    }
++
++    /// Is the text in `hay`, in any case? An empty text is in every name.
++    pub fn is_in(&self, hay: &[u8]) -> bool {
++        let n = self.text.len();
++        if n == 0 {
++            return true;
++        }
++        if hay.len() < n {
++            return false;
++        }
++        self.find(hay, 0).is_some()
++    }
++
++    /// The first place of the text in `hay` at or after `from`.
++    #[cfg(target_arch = "x86_64")]
++    fn find(&self, hay: &[u8], from: usize) -> Option<usize> {
++        use std::arch::x86_64::*;
++        let n = self.text.len();
++        let last = hay.len().checked_sub(n)?;
++        let [p, q] = self.at;
++        let ((op, ip), (oq, iq)) = (probe(self.text[p]), probe(self.text[q]));
++        let far = p.max(q);
++        let mut i = from;
++        // SAFETY: SSE2 is part of every x86_64. Each load reads 16 bytes from `i + p` and `i + q`, and `i + far + 16 <= hay.len()`.
++        unsafe {
++            let (op, ip) = (_mm_set1_epi8(op as i8), _mm_set1_epi8(ip as i8));
++            let (oq, iq) = (_mm_set1_epi8(oq as i8), _mm_set1_epi8(iq as i8));
++            while i <= last && i + far + 16 <= hay.len() {
++                let a = _mm_loadu_si128(hay.as_ptr().add(i + p).cast());
++                let b = _mm_loadu_si128(hay.as_ptr().add(i + q).cast());
++                let both = _mm_and_si128(_mm_cmpeq_epi8(_mm_or_si128(a, op), ip), _mm_cmpeq_epi8(_mm_or_si128(b, oq), iq));
++                let mut m = _mm_movemask_epi8(both) as u32;
++                while m != 0 {
++                    let at = i + m.trailing_zeros() as usize;
++                    if at <= last && self.stands_at(hay, at) {
++                        return Some(at);
++                    }
++                    m &= m - 1;
++                }
++                i += 16;
++            }
++        }
++        self.find_plain(hay, i)
++    }
++
++    #[cfg(not(target_arch = "x86_64"))]
++    fn find(&self, hay: &[u8], from: usize) -> Option<usize> {
++        let last = hay.len().checked_sub(self.text.len())?;
++        let p = self.at[0];
++        let c = self.text[p];
++        let mut i = from;
++        while i <= last {
++            let window = &hay[i + p..=last + p];
++            let hit = i + memchr::memchr2(c.to_ascii_lowercase(), c.to_ascii_uppercase(), window)?;
++            if self.stands_at(hay, hit) {
++                return Some(hit);
++            }
++            i = hit + 1;
++        }
++        None
++    }
++
++    #[cfg(target_arch = "x86_64")]
++    fn find_plain(&self, hay: &[u8], from: usize) -> Option<usize> {
++        let last = hay.len().checked_sub(self.text.len())?;
++        let p = self.at[0];
++        let (or, is) = probe(self.text[p]);
++        (from..=last).find(|&i| hay[i + p] | or == is && self.stands_at(hay, i))
++    }
++
++    fn stands_at(&self, hay: &[u8], at: usize) -> bool {
++        hay[at..at + self.text.len()].eq_ignore_ascii_case(&self.text)
++    }
++
++    /// Sets the bit of every name the text is in, for the names from `first` on that `out` has bits for: name `k` is
++    /// `pool[off[k]..off[k + 1]]`, and its bit is bit `k - first`. A name with other letters than ASCII is asked of `other`
++    /// instead. True when any bit was set.
++    pub fn mark_names(&self, pool: &[u8], off: &[u32], first: usize, out: &mut [u64], other: impl Fn(&[u8]) -> bool) -> bool {
++        let names = off.len() - 1;
++        let end = names.min(first + out.len() * 64);
++        if first >= end {
++            return false;
++        }
++        let start_of = |k: usize| off[k] as usize;
++        let mut any = false;
++        let mut mark = |k: usize| {
++            out[(k - first) / 64] |= 1 << ((k - first) % 64);
++            any = true;
++        };
++        // Stretches of the pool that are plain ASCII are swept whole; a stretch that is not is gone over name by name.
++        const STRETCH: usize = 32;
++        let n = self.text.len();
++        let mut k = first;
++        while k < end {
++            let to = (k + STRETCH).min(end);
++            let bytes = &pool[start_of(k)..start_of(to)];
++            if bytes.is_ascii() {
++                let base = start_of(k);
++                let mut name = k;
++                let mut at = 0;
++                while let Some(hit) = self.find(bytes, at) {
++                    while start_of(name + 1) <= base + hit {
++                        name += 1;
++                    }
++                    if base + hit + n <= start_of(name + 1) {
++                        mark(name);
++                        // on to the next name: one hit is enough
++                        at = start_of(name + 1) - base;
++                    } else {
++                        // it runs over the end of the name into the next one
++                        at = hit + 1;
++                    }
++                }
++            } else {
++                for name in k..to {
++                    let b = &pool[start_of(name)..start_of(name + 1)];
++                    if if b.is_ascii() { self.is_in(b) } else { other(b) } {
++                        mark(name);
++                    }
++                }
++            }
++            k = to;
++        }
++        any
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn plain(hay: &[u8], n: &[u8]) -> bool {
++        n.is_empty() || (hay.len() >= n.len() && hay.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n)))
++    }
++
++    #[test]
++    fn finds_what_a_plain_search_finds() {
++        let hays = ["", "a", "Readme.MD", "asyncFunctionDeclaration15_es5.errors.txt", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "x@y`z[{", "0123456789abcdef0123456789ABCDEF"];
++        for h in hays {
++            for g in hays {
++                for from in 0..=g.len() {
++                    for to in from..=g.len() {
++                        let n = &g.as_bytes()[from..to];
++                        assert_eq!(Needle::new(n).is_in(h.as_bytes()), plain(h.as_bytes(), n), "{h:?} {:?}", &g[from..to]);
++                    }
++                }
++            }
++        }
++        // `@` and a backtick are 0x20 apart, as a letter's two cases are, and are not the same sign
++        assert!(!Needle::new(b"@").is_in(b"`") && !Needle::new(b"[").is_in(b"{"));
++    }
++
++    #[test]
++    fn a_text_across_two_names_is_in_neither() {
++        let names = ["ab", "cab", "", "şab", "CAB", "b", "ca", "b"];
++        let (mut pool, mut off) = (Vec::new(), vec![0u32]);
++        for n in names.iter().cycle().take(200) {
++            pool.extend_from_slice(n.as_bytes());
++            off.push(pool.len() as u32);
++        }
++        for first in [0, 64, 128] {
++            let mut out = vec![0u64; 1];
++            Needle::new(b"cab").mark_names(&pool, &off, first, &mut out, |_| true);
++            for k in 0..64 {
++                let want = names[(first + k) % 8];
++                assert_eq!(out[0] >> k & 1 == 1, !want.is_ascii() || plain(want.as_bytes(), b"cab"), "{want}");
++            }
++        }
++    }
++}
+diff --git a/crates/rf-core/tests/properties.rs b/crates/rf-core/tests/properties.rs
+index 6151ed074..a2d1cc197 100644
+--- a/crates/rf-core/tests/properties.rs
++++ b/crates/rf-core/tests/properties.rs
+@@ -63,3 +63,57 @@ proptest! {
+         prop_assert_eq!(back, secs, "{}", s);
+     }
+ }
++
++/// Names made to meet in their first characters: digit runs with leading zeros and past any length a byte holds, both cases,
++/// signs, accented, Turkish and Han letters.
++fn close_name() -> impl Strategy<Value = String> {
++    let part = prop_oneof![
++        "[abAB]{0,2}", "[0-3]{1,3}", "0{1,3}[0-9]", "[iI\u{131}\u{130}\u{e9}\u{f6}\u{212a}]", "[\u{4e00}-\u{4e04}]", "[_ .~\\[-]", Just("a".repeat(9)),
++        (248usize..254, "[12]").prop_map(|(n, d)| d.repeat(n)), (248usize..254, "[12]").prop_map(|(n, d)| "0".repeat(n) + &d),
++    ];
++    proptest::collection::vec(part, 0..4).prop_map(|v| v.concat())
++}
++
++proptest! {
++    // The list's sort works level by level (`fastsort`), not by asking `compare`: it must give the order `compare` gives.
++    #[test]
++    fn a_sorted_list_is_in_the_order_compare_gives(
++        items in proptest::collection::vec((close_name(), any::<bool>(), 0u64..3, -2i64..2, 0u32..3), 0..90),
++        key in 0usize..8, desc in any::<bool>(), folders in 0..3,
++    ) {
++        use rf_core::sort::{SortDir, SortKey, SortSpec, SortThen};
++        use rf_core::{Entry, EntryKind};
++        let keys = [SortKey::Name, SortKey::Modified, SortKey::Created, SortKey::Size, SortKey::Type, SortKey::Tag, SortKey::Path, SortKey::Sync];
++        let spec = SortSpec { key: keys[key], dir: if desc { SortDir::Desc } else { SortDir::Asc }, dirs_first: folders == 1, files_first: folders == 2 };
++        let entries: Vec<Entry> = items
++            .iter()
++            .map(|(n, d, size, t, a)| {
++                let mut e = Entry::new(n, if *d { EntryKind::Dir } else { EntryKind::File }, *size, *t, -*t, [0, 0x1000, 0x80000][*a as usize]);
++                e.cloud = *size == 1;
++                e
++            })
++            .collect();
++        let ranks: Vec<u32> = items.iter().map(|i| if i.4 == 2 { u32::MAX } else { i.4 }).collect();
++        let all: Vec<u32> = (0..entries.len() as u32).collect();
++        let whole = |v: &[u32]| { let mut w = v.to_vec(); w.sort_unstable(); w == all };
++
++        let mut v = all.clone();
++        spec.sort_indices_ranked(&entries, &ranks, &mut v);
++        prop_assert!(whole(&v));
++        for w in v.windows(2) {
++            let (a, b) = (w[0] as usize, w[1] as usize);
++            let o = spec.compare_ranked(&entries[a], ranks[a], &entries[b], ranks[b]);
++            prop_assert!(o == Ordering::Less || (o == Ordering::Equal && a < b), "{:?} {:?}", entries[a], entries[b]);
++        }
++        if !spec.key.needs_ranks() {
++            let then = SortThen::from_list(spec.key, &[(SortKey::Size, SortDir::Desc), (SortKey::Name, SortDir::Desc), (SortKey::Type, SortDir::Asc)]);
++            let mut v = all.clone();
++            spec.sort_indices_then(&then, &entries, &mut v);
++            prop_assert!(whole(&v));
++            for w in v.windows(2) {
++                let (a, b) = (&entries[w[0] as usize], &entries[w[1] as usize]);
++                prop_assert!(spec.compare_then(&then, a, b) != Ordering::Greater, "{a:?} {b:?}");
++            }
++        }
++    }
++}
+diff --git a/crates/rf-win/src/nameindex.rs b/crates/rf-win/src/nameindex.rs
+index 36486429e..49af495a0 100644
+--- a/crates/rf-win/src/nameindex.rs
++++ b/crates/rf-win/src/nameindex.rs
+@@ -915,7 +915,7 @@ impl Index {
+         let ascii = pattern.trim().to_ascii_lowercase();
+         // (the plain-bytes search is for a plain part of a name only: not a pattern, not a text with `ext:` words)
+         let fast = !ascii.is_empty() && ascii.is_ascii() && !ascii.contains(['*', '?']) && !matches!(m, Matcher::Ext(..));
+-        let needle = ascii.as_bytes();
++        let needle = fast.then(|| rf_core::textfind::Needle::new(ascii.as_bytes()));
+         let threads = std::thread::available_parallelism().map_or(4, |t| t.get()).clamp(1, 16);
+         // each different name once: which ones match (a bit per name)
+         let names = self.names.len();
+@@ -925,22 +925,23 @@ impl Index {
+         let words_per = matched.len().div_ceil(threads).max(1);
+         std::thread::scope(|s| {
+             for (t, out) in matched.chunks_mut(words_per).enumerate() {
+-                let (m, any) = (&m, &any);
++                let (m, any, needle) = (&m, &any, &needle);
+                 s.spawn(move || {
+                     let lo = t * words_per * 64;
++                    let is_match = |name: &[u8]| m.is_match(std::str::from_utf8(name).unwrap_or(""));
++                    if let Some(needle) = needle {
++                        if needle.mark_names(&self.names.pool, &self.names.off, lo, out, is_match) {
++                            any.store(true, Ordering::Relaxed);
++                        }
++                        return;
++                    }
+                     for (w, word) in out.iter_mut().enumerate() {
+                         for b in 0..64 {
+                             let k = lo + w * 64 + b;
+                             if k >= names {
+                                 break;
+                             }
+-                            let name = self.names.get(k as u32);
+-                            let hit = if fast && name.is_ascii() {
+-                                name.len() >= needle.len() && name.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+-                            } else {
+-                                m.is_match(std::str::from_utf8(name).unwrap_or(""))
+-                            };
+-                            if hit {
++                            if is_match(self.names.get(k as u32)) {
+                                 *word |= 1 << b;
+                             }
+                         }
+diff --git a/crates/rf-win/src/search/matcher.rs b/crates/rf-win/src/search/matcher.rs
+index 5acce9b5f..a156d9a38 100644
+--- a/crates/rf-win/src/search/matcher.rs
++++ b/crates/rf-win/src/search/matcher.rs
+@@ -11,8 +11,10 @@ pub(crate) fn fold(s: &str) -> Vec<char> {
+ 
+ pub(crate) enum Matcher {
+     All,
+-    Substr(Vec<char>),
+-    Glob(Vec<char>),
++    /// The folded text, and the same for a name of plain ASCII, which is compared as it is with nothing made for it. `None`: the
++    /// text has another letter, so no such name has it.
++    Substr(Vec<char>, Option<rf_core::textfind::Needle>),
++    Glob(Vec<char>, Option<Box<[u8]>>),
+     /// `ext:pdf` words in the text: the extension is one of those, and the name matches what the other words ask.
+     Ext(Box<Matcher>, rf_core::namefilter::NameFilter),
+ }
+@@ -24,23 +26,28 @@ impl Matcher {
+             return Matcher::Ext(Box::new(Matcher::new(&f.name)), f);
+         }
+         let p = fold(pattern.trim());
++        let plain: Option<Box<[u8]>> = p.iter().map(|&c| c.is_ascii().then_some(c as u8)).collect();
+         if p.is_empty() {
+             Matcher::All
+         } else if p.iter().any(|&c| c == '*' || c == '?') {
+-            Matcher::Glob(p)
++            Matcher::Glob(p, plain)
+         } else {
+-            Matcher::Substr(p)
++            let needle = plain.map(|t| rf_core::textfind::Needle::new(&t));
++            Matcher::Substr(p, needle)
+         }
+     }
+ 
+     pub(crate) fn is_match(&self, name: &str) -> bool {
+         match self {
+             Matcher::All => true,
+-            Matcher::Substr(p) => {
++            Matcher::Substr(_, plain) if name.is_ascii() => plain.as_ref().is_some_and(|n| n.is_in(name.as_bytes())),
++            // (a `*` in a name, which Linux allows, is left to the matcher that reads the pattern's own first)
++            Matcher::Glob(_, plain) if name.is_ascii() && !name.contains('*') => plain.as_ref().is_some_and(|p| rf_core::entry::glob_plain(p, name.as_bytes())),
++            Matcher::Substr(p, _) => {
+                 let n = fold(name);
+                 n.len() >= p.len() && n.windows(p.len()).any(|w| w == p.as_slice())
+             }
+-            Matcher::Glob(p) => glob_match(p, &fold(name)),
++            Matcher::Glob(p, _) => glob_match(p, &fold(name)),
+             Matcher::Ext(m, f) => f.ext_ok(name) && m.is_match(name),
+         }
+     }

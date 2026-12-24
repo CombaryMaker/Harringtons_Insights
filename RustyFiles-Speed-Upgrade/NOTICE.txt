@@ -1,0 +1,22 @@
+RUSTY FILES SPEED UPGRADE - PATENT PENDING
+Changes copyright (c) 2026 Michael Hugh Harrington. All rights reserved.
+
+PATENT PENDING applies to the level-by-level sorting method, which comes from Harrington's
+Sets and cascades. The text search uses known techniques and is not claimed as a patent
+pending method.
+
+ORIGINAL PROGRAM
+rustyfiles is copyright (c) 2026 Özer Güzel (gelenmedya) and is released under the MIT License.
+That license and copyright notice are kept in LICENSE-original-rustyfiles-MIT.txt and still
+apply to all of the original code, including original code shown in the patch, the changed
+files and the test program.
+
+THE CHANGES
+The MIT License that covers the rest of this repository does not apply to the changes.
+Personal use, non-commercial research, testing and peer review are free. Please credit
+Michael Hugh Harrington. Commercial use needs a written license, and no patent license is
+granted for commercial use.
+Contact: Michael Hugh Harrington, michaelhh@gmail.com
+
+This is independent work. It is not made, endorsed or reviewed by the rustyfiles project.
+The name is used only to say which program was sped up.
